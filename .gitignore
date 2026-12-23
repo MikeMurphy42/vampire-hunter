@@ -1,0 +1,4 @@
+node_modules
+*.png
+t*.py
+s*.json
