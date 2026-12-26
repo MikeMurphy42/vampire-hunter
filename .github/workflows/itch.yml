@@ -1,14 +1,7 @@
 name: Publish to itch.io
 
-# Runs when a new web build is pushed, or by hand from the Actions tab.
+# Off for now: only runs by hand from the Actions tab. Needs the secret ITCH_API_KEY.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "index.html"
-      - "dist/**"
-      - "assets/**"
-      - ".github/workflows/itch.yml"
   workflow_dispatch:
 
 permissions:
