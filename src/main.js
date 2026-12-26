@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import {Sim, ET, ET_KEYS, ATTACKS, ATTACK_ORDER} from './sim.js';
-import {openRoom, makeCode} from './net.js';
+import {openRoom} from './net.js';
 
 const Q = new URLSearchParams(location.search);
 const NETMODE = Q.get('net') === 'local' ? 'local' : 'p2p';
@@ -37,23 +37,11 @@ class Boot extends Phaser.Scene {
   }
 }
 
-// ------------------------------------------------------------------ MENU (full menu arrives in step 4)
+// ------------------------------------------------------------------ MENU
 class Menu extends Phaser.Scene {
   constructor() { super('Menu'); }
   create() {
-    const w = this.scale.width, h = this.scale.height;
-    this.add.rectangle(0, 0, w, h, 0x0a0710).setOrigin(0);
-    this.add.text(w / 2, h * .16, 'VAMPIRE HUNTER', {fontFamily: 'Georgia, serif', fontSize: Math.min(54, w / 9) + 'px', color: '#e8d4d4', stroke: '#6a0d1a', strokeThickness: 6}).setOrigin(.5);
-    this.add.text(w / 2, h * .26, 'Phaser rebuild - test build', {fontFamily: 'sans-serif', fontSize: '14px', color: '#9b8a99'}).setOrigin(.5);
-    const btn = (y, label, fn) => {
-      const b = this.add.rectangle(w / 2, y, Math.min(300, w * .8), 54, 0x2a1020).setStrokeStyle(2, 0xc0222f).setInteractive({useHandCursor: true});
-      this.add.text(w / 2, y, label, {fontFamily: 'sans-serif', fontSize: '20px', color: '#fff'}).setOrigin(.5);
-      b.on('pointerdown', fn); return b;
-    };
-    btn(h * .42, 'PLAY  (single player)', () => this.scene.start('Game', {mode: 'single'}));
-    btn(h * .54, 'CO-OP: HOST A ROOM', () => this.scene.start('Game', {mode: 'host', code: makeCode()}));
-    btn(h * .66, 'CO-OP: JOIN WITH CODE', () => { const c = (prompt('Enter the 4-letter room code') || '').trim().toUpperCase(); if (c) this.scene.start('Game', {mode: 'join', code: c}); });
-    this.add.text(w / 2, h * .82, 'WASD / arrows / touch stick = move   Shift or Space = dash   Q = swap magic', {fontFamily: 'sans-serif', fontSize: '13px', color: '#8a7a88', align: 'center', wordWrap: {width: w - 30}}).setOrigin(.5);
+    window.__menuReady = 1; dispatchEvent(new Event('vh-menu'));   // the menu itself is HTML: dist/ui.js
   }
 }
 
@@ -64,7 +52,7 @@ class Game extends Phaser.Scene {
 
   create() {
     window.__scene = this; const cfg = this.cfg; this.mode = cfg.mode; this.isHost = cfg.mode !== 'join';
-    this.myName = NAMES[(Math.random() * NAMES.length) | 0];
+    this.myName = localStorage.getItem('vh_name') || NAMES[(Math.random() * NAMES.length) | 0];
     this.V = {players: new Map(), enemies: new Map(), shots: new Map(), gems: new Map(), puddles: [], t: 0, k: 0, w: 1, n: 0, over: 0};
     this.pid = this.isHost ? 'H' : null; this.snapAcc = 0; this.inAcc = 0; this.acc = 0; this.time0 = 0;
     this.cam = this.cameras.main; this.cam.setBackgroundColor(0x0a0710);
@@ -79,7 +67,7 @@ class Game extends Phaser.Scene {
     this.makeEmitters(); this.makeHud(); this.makeInput();
     this.dmgText = []; for (let i = 0; i < 40; i++) { const t = this.add.text(0, 0, '', {fontFamily: 'Impact, sans-serif', fontSize: '22px', color: '#fff', stroke: '#000', strokeThickness: 4}).setOrigin(.5).setVisible(false); this.world.add(t); t.depth = 9.5e6; this.dmgText.push(t); }
     this.vig = this.cam.filters.external.addVignette(.5, .5, .9, .35);
-    this.scale.on('resize', () => this.relayout()); this.relayout();
+    this._rs = () => this.relayout(); this.scale.on('resize', this._rs); this.events.once('shutdown', () => { this.scale.off('resize', this._rs); if (this.net) { this.net.leave(); this.net = null; } }); this.relayout();
 
     if (this.isHost) {
       this.sim = new Sim({diff: cfg.diff || 1}); this.sim.addPlayer('H', this.myName); this.pid = 'H';
@@ -103,7 +91,6 @@ class Game extends Phaser.Scene {
         else if (d.k === 'st') this.applySnap(d.s);
       });
       const hi = () => { if (!this.pid) { net.send('m', {k: 'hi', n: this.myName}); this.time.delayedCall(900, hi); } }; hi();
-      this.time.delayedCall(20000, () => { if (!this.pid) this.banner("COULD NOT CONNECT - CHECK THE CODE", 6000); });
     }
   }
 
@@ -137,7 +124,7 @@ class Game extends Phaser.Scene {
     this.tTime.setPosition(w / 2, 8); this.tInfo.setPosition(w / 2, 38); this.tLv.setPosition(14, 36);
     this.tBan.setPosition(w / 2, h * .3); this.tToast.setPosition(w / 2, 62); this.tOver.setPosition(w / 2, h / 2);
     const touch = this.sys.game.device.input.touch; this.touch = touch;
-    this.btnDash = {x: w - 78, y: h - 92, r: 46}; this.btnSwap = {x: w - 160, y: h - 54, r: 30};
+    this.btnDash = {x: w - 78, y: h - 92, r: 46}; this.btnSwap = w < 640 ? {x: w - 54, y: h - 186, r: 32} : {x: w - 160, y: h - 54, r: 30};
     this.tDash.setPosition(this.btnDash.x, this.btnDash.y); this.tSwap.setPosition(this.btnSwap.x, this.btnSwap.y);
     this.tDash.setVisible(touch); this.tSwap.setVisible(touch);
     this.atkY = h - 22; this.tAtk.setPosition(w / 2, h - 54);
@@ -154,7 +141,7 @@ class Game extends Phaser.Scene {
     kb.on('keydown-G', () => { localStorage.setItem('vh_gore', GORE() ? '0' : '1'); this.toast('Gore ' + (GORE() ? 'ON' : 'OFF')); });
     this.input.on('pointerdown', p => {
       const hit = (b) => Phaser.Math.Distance.Between(p.x, p.y, b.x, b.y) < b.r + 10;
-      if (this.V.over && this.isHost && p.y > this.H * .6) return this.restart();
+      if (this.V.over) return;
       if (this.touch && hit(this.btnDash)) return this.doCmd('dash');
       if (this.touch && hit(this.btnSwap)) return this.doCmd('swap', 1);
       if (p.y > this.H - 50) { const i = Math.round((p.x - this.W / 2) / 52 + 2.5); if (i >= 0 && i < 6) return this.doCmd('pick', ATTACK_ORDER[i]); }
@@ -184,14 +171,14 @@ class Game extends Phaser.Scene {
   }
   predictCmd(c, a) { const me = this.V.players.get(this.pid); if (!me) return; if (c === 'dash' && !me.dashCd) { me.pdash = .2; me.pdashCd = 1.1; } else if (c === 'swap') me.atk = (me.atk + (a || 1) + 6) % 6; else if (c === 'pick') me.atk = ATTACK_ORDER.indexOf(a); }
 
-  restart() { if (!this.isHost) return; const old = this.sim; this.sim = new Sim({diff: old.diff}); this.sim.addPlayer('H', this.myName); this.peers && this.peers.forEach((pid, from) => this.sim.addPlayer(pid, 'Hunter')); for (const m of ['players', 'enemies', 'shots', 'gems']) this.V[m].forEach(o => o.spr && o.spr.destroy()); this.V.players.clear(); this.V.enemies.clear(); this.V.shots.clear(); this.V.gems.clear(); this.tOver.setVisible(false); this.V.over = 0; this.banner('AGAIN', 1200); }
+  restart() { if (!this.isHost) return; const old = this.sim; this.sim = new Sim({diff: old.diff}); this.sim.addPlayer('H', this.myName); this.peers && this.peers.forEach((pid, from) => this.sim.addPlayer(pid, 'Hunter')); for (const m of ['players', 'enemies', 'shots', 'gems']) this.V[m].forEach(o => { for (const q of ['spr', 'sh', 'nameT']) o[q] && o[q].destroy(); }); this.V.players.clear(); this.V.enemies.clear(); this.V.shots.clear(); this.V.gems.clear(); this.tOver.setVisible(false); this.V.over = 0; this.banner('AGAIN', 1200); }
 
   // ---------------- snapshot -> view
   applySnap(s) {
     const V = this.V; V.t = s.t; V.k = s.k; V.w = s.w; V.n = s.n; V.over = s.o; V.snapAt = this.time.now;
     const seen = new Set();
     for (const a of s.p) { const [id, x, y, hp, max, face, dash, cast, atk, lvl, xp, xpn, dead, dcd, grab, name] = a; seen.add(id); let p = V.players.get(id); if (!p) { p = {id, x, y, tx: x, ty: y, kind: 'p'}; V.players.set(id, p); } Object.assign(p, {tx: x, ty: y, hp, max, face, dash, cast, atk, lvl, xp, xpn, dead, dashCd: dcd, grab, name}); }
-    for (const [id, p] of V.players) if (!seen.has(id)) { p.spr && p.spr.destroy(); p.sh && p.sh.destroy(); V.players.delete(id); }
+    for (const [id, p] of V.players) if (!seen.has(id)) { p.spr && p.spr.destroy(); p.sh && p.sh.destroy(); p.nameT && p.nameT.destroy(); V.players.delete(id); }
     seen.clear();
     for (const a of s.e) { const [id, ti, x, y, hp, face, hit, aux, stn] = a; seen.add(id); let e = V.enemies.get(id); if (!e) { e = {id, x, y, tx: x, ty: y, type: ET_KEYS[ti], kind: 'e', born: this.time.now}; V.enemies.set(id, e); } e.tx = x; e.ty = y; e.hp = hp; e.face = face; if (hit) e.flash = .1; e.aux = aux; e.stn = stn; }
     for (const [id, e] of V.enemies) if (!seen.has(id)) { e.spr && e.spr.destroy(); e.sh && e.sh.destroy(); V.enemies.delete(id); }
@@ -303,8 +290,9 @@ class Game extends Phaser.Scene {
     this.tTime.setText(mm + ':' + String(ss).padStart(2, '0'));
     const sec = V.t % 210; this.tInfo.setText('WAVE ' + V.w + '   KILLS ' + V.k + (V.n > 40 ? '   NIGHT' : '') + (this.cfg.code && this.mode !== 'single' ? '   ROOM ' + this.cfg.code : ''));
     if (me) {
-      g.fillStyle(0x000000, .6).fillRoundedRect(10, 10, 170, 18, 5); g.fillStyle(0xc0222f, 1).fillRoundedRect(12, 12, 166 * Math.max(0, me.hp) / me.max, 14, 4);
-      g.fillStyle(0x000000, .6).fillRoundedRect(10, 30 + 20, 170, 7, 3); g.fillStyle(0x5ad2ff, 1).fillRoundedRect(11, 51, 168 * Math.min(1, me.xp / me.xpn), 5, 2);
+      const bw = Math.min(170, W / 2 - 50);
+      g.fillStyle(0x000000, .6).fillRoundedRect(10, 10, bw, 18, 5); g.fillStyle(0xc0222f, 1).fillRoundedRect(12, 12, (bw - 4) * Math.max(0, me.hp) / me.max, 14, 4);
+      g.fillStyle(0x000000, .6).fillRoundedRect(10, 30 + 20, bw, 7, 3); g.fillStyle(0x5ad2ff, 1).fillRoundedRect(11, 51, (bw - 2) * Math.min(1, me.xp / me.xpn), 5, 2);
       this.tLv.setText('LV ' + me.lvl).setPosition(14, 30);
       // attack bar
       for (let i = 0; i < 6; i++) {
@@ -324,7 +312,6 @@ class Game extends Phaser.Scene {
     if (this.tBan.alpha > 0) this.tBan.setAlpha(Math.max(0, this.tBan.alpha - dt * .7));
     if (this.tToast.alpha > 0) this.tToast.setAlpha(Math.max(0, this.tToast.alpha - dt * .5));
     if (this.flashR.alpha > 0) this.flashR.setAlpha(Math.max(0, this.flashR.alpha - dt * 1.8));
-    if (V.over) this.tOver.setText('YOU HAVE FALLEN\n' + V.k + ' kills - ' + mm + ':' + String(ss).padStart(2, '0') + '\n\n' + (this.isHost ? 'TAP LOWER HALF TO PLAY AGAIN' : 'WAITING FOR HOST')).setVisible(true);
   }
   banner(s, ms) { this.tBan.setText(s).setAlpha(1); }
   toast(s) { this.tToast.setText(s).setAlpha(1); }
@@ -374,7 +361,7 @@ class Game extends Phaser.Scene {
   }
 }
 
-new Phaser.Game({
+window.__game = new Phaser.Game({
   type: Phaser.AUTO, parent: 'game', backgroundColor: '#0a0710', scene: [Boot, Menu, Game],
   scale: {mode: Phaser.Scale.RESIZE, width: '100%', height: '100%'},
   render: {antialias: true, powerPreference: 'high-performance'}, input: {gamepad: false, touch: {capture: true}},
